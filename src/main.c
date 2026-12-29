@@ -117,6 +117,8 @@ static int scroll_to(int sel)
 {
 	int first = first_item;
 
+	if (rows <= 0)		/* no layout() yet */
+		return 0;
 	if (sel < first)
 		first = sel;
 	else if (sel >= first + rows)
@@ -158,23 +160,47 @@ static void draw_bar(u64 left_us, u64 total_us)
 	fb_fill(BAR_X + w, BAR_Y, BAR_W - w, BAR_H, COL_BAR_BG);
 }
 
+/*
+ * The item list with the "more" marks of a scrolled window: from LIST_TOP
+ * (below the storage line) to LIST_BOTTOM (above the status line), so a
+ * scroll redraws only this and keeps the status line.
+ */
+#define LIST_TOP	(ITEMS_Y - 20 - TEXT_H(1) - 12)
+#define LIST_BOTTOM	(ITEMS_END + TEXT_H(1) + 24)
+
+static void draw_items(int sel)
+{
+	int i;
+
+	scroll_to(sel);
+	fb_fill(0, LIST_TOP, FB_W, LIST_BOTTOM - LIST_TOP, COL_BG);
+	for (i = first_item; i < first_item + rows; i++)
+		draw_item(i, i == sel);
+	/* a scrolled window has rows of ITEM_H_MIN, pad 8: the marks sit just outside them */
+	if (first_item > 0)
+		fb_text(ITEM_X - 40, ITEMS_Y - 8 - 4 - TEXT_H(1), 1, COL_DIM, COL_BG, "^ more");
+	if (first_item + rows < n_items)
+		fb_text(ITEM_X - 40, ITEMS_Y + rows * item_h + 4, 1, COL_DIM, COL_BG, "v more");
+}
+
+static void draw_storage(void)
+{
+	int y = TITLE_Y + TEXT_H(3) + 24;
+
+	fb_fill(0, y, FB_W, TEXT_H(1), COL_BG);
+	fb_text((FB_W - fb_text_width(1, storage_status)) / 2, y, 1, COL_DIM, COL_BG,
+		storage_status);
+}
+
 static void draw_menu(int sel)
 {
 	const char *hint = power_key_ok ? "Volume: choose     Power: start" :
 					  "Vol Up: next     Vol Down: start";
-	int i;
 
 	fb_fill(0, 0, FB_W, FB_H, COL_BG);
 	fb_text((FB_W - fb_text_width(3, menu_title)) / 2, TITLE_Y, 3, COL_TITLE, COL_BG, menu_title);
-	fb_text((FB_W - fb_text_width(1, storage_status)) / 2, TITLE_Y + TEXT_H(3) + 24, 1, COL_DIM,
-		COL_BG, storage_status);
-	scroll_to(sel);
-	for (i = 0; i < n_items; i++)
-		draw_item(i, i == sel);
-	if (first_item > 0)
-		fb_text(ITEM_X - 40, ITEMS_Y - TEXT_H(1) - 4, 1, COL_DIM, COL_BG, "^ more");
-	if (first_item + rows < n_items)
-		fb_text(ITEM_X - 40, ITEMS_Y + rows * item_h + 4, 1, COL_DIM, COL_BG, "v more");
+	draw_storage();
+	draw_items(sel);
 	fb_text((FB_W - fb_text_width(1, hint)) / 2, HINT_Y, 1, COL_DIM, COL_BG, hint);
 }
 
@@ -323,8 +349,10 @@ static void run(const struct item *it, const void *lk_fdt)
 			    "Starting Linux...", COL_FG);
 		disp_flush();
 		err = NULL;
-		if (it->entry->kind == ENTRY_ANDROID && !strncmp(it->entry->kernel, "part:", 5))
+		if (it->entry->kind == ENTRY_ANDROID && !strncmp(it->entry->kernel, "part:", 5)) {
 			err = start_ufs();
+			draw_storage();
+		}
 		if (!err)
 			err = boot_entry(it->entry, lk_fdt);
 		show_error(err);
@@ -554,7 +582,7 @@ void bl_main(void)
 				draw_item(sel, 0);
 				sel = (sel + move + n_items) % n_items;
 				if (scroll_to(sel))
-					draw_menu(sel);
+					draw_items(sel);
 				else
 					draw_item(sel, 1);
 			}
