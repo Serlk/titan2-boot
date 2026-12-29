@@ -75,18 +75,21 @@ titan2-docs, `docs/DUALBOOT.md`.
 Verified on the phone (2026-10-24): the menu, the keys, Android (also after the UFS was used),
 recovery and power-off charging (no menu, straight to Android), mainline from the pack, the
 MMU, unpacking gzip/lz4 kernels, and the UFS reader (HS-G4, GPT, ext4) with the entries of the
-`linux` partition. On the phone the UFS reader logs into the ramoops console zone (pstore)
-from the moment it starts, so a hang can be read back in `/sys/fs/pstore/console-ramoops-0`
-after the reset. The log is appended behind what the zone already holds, the console of the
-boot before (`src/plog.c`, at most 64 KiB per run): after a reset of a kernel the next
-`console-ramoops-0` shows that kernel's console and then the menu's log, separated by the line
-`[titan2-boot] pstore: the previous boot's console is above this line`.
+`linux` partition.
+
+### Preserving the previous console
+
+The UFS reader appends up to 64 KiB per run to the ramoops console ring
+(`src/plog.c`). Look for `[titan2-boot] pstore: the previous boot's console is above this line`
+in `/sys/fs/pstore/console-ramoops-0` after reset. The host test models ring wrap
+and interrupted writes. Matching the reserved memory layout across operating
+systems and retaining RAM across a reset still need verification on the phone.
 
 ## How this project is made / affiliation
 
-- This project is developed with the help of AI coding assistants (Anthropic Claude). Commits
-  carry a `Co-Authored-By: Claude` trailer; every change is reviewed and tested on the device
-  by the human maintainer (serlk), who is responsible for it.
+- The maintainer is responsible for review and hardware testing. Development
+  includes work assisted by Anthropic Claude and OpenAI Codex. Check the test notes
+  for the hardware coverage of each change.
 - It is **not affiliated with postmarketOS** or MT6878-Mainline. We build on their GPL kernel
   work (thanks!), but postmarketOS does not accept AI-assisted contributions, so nothing from
   here is submitted to postmarketOS, and this is not a postmarketOS port.
