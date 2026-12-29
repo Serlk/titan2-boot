@@ -75,8 +75,12 @@ titan2-docs, `docs/DUALBOOT.md`.
 Verified on the phone (2026-10-24): the menu, the keys, Android (also after the UFS was used),
 recovery and power-off charging (no menu, straight to Android), mainline from the pack, the
 MMU, unpacking gzip/lz4 kernels, and the UFS reader (HS-G4, GPT, ext4) with the entries of the
-`linux` partition. On the phone the UFS reader logs into Android's pstore from the moment it
-starts, so a hang can be read back in `/sys/fs/pstore/console-ramoops-0` after the reset.
+`linux` partition. On the phone the UFS reader logs into the ramoops console zone (pstore)
+from the moment it starts, so a hang can be read back in `/sys/fs/pstore/console-ramoops-0`
+after the reset. The log is appended behind what the zone already holds, the console of the
+boot before (`src/plog.c`, at most 64 KiB per run): after a reset of a kernel the next
+`console-ramoops-0` shows that kernel's console and then the menu's log, separated by the line
+`[titan2-boot] pstore: the previous boot's console is above this line`.
 
 ## How this project is made / affiliation
 

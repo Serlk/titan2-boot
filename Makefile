@@ -8,7 +8,8 @@
 #                                           release, see README; CLANG_DIR is taken as well)
 #   make test LK_FDT=<LK's FDT> DTB=<mainline DTB> [DECOMP_IMAGE=<Image>]
 #                                           host tests: FDT merge, gzip/lz4, memory map,
-#                                           extlinux.conf, GPT + ext4, UFS lane trim
+#                                           extlinux.conf, GPT + ext4, UFS lane trim,
+#                                           pstore log ring
 #                                           (host cc, ASan/UBSan)
 #   make qemu                               out-qemu/: PL011 log for tests/qemu-test.sh
 # Output: out/titan2-boot.bin (raw Image, no payloads). tools/mkpack.py adds
@@ -31,7 +32,7 @@ LDFLAGS := -nostdlib -static --no-dynamic-linker -z noexecstack
 
 LIBFDT := fdt fdt_ro fdt_rw fdt_wip fdt_strerror fdt_addresses
 OUT ?= out
-OBJS := $(OUT)/head.o $(OUT)/cache.o $(OUT)/io.o $(OUT)/libc.o $(OUT)/display.o \
+OBJS := $(OUT)/head.o $(OUT)/cache.o $(OUT)/io.o $(OUT)/plog.o $(OUT)/libc.o $(OUT)/display.o \
         $(OUT)/fdtfix.o $(OUT)/memmap.o $(OUT)/mmu.o $(OUT)/inflate.o $(OUT)/lz4.o \
         $(OUT)/conf.o $(OUT)/blk.o $(OUT)/ext4.o $(OUT)/packfs.o $(OUT)/bootimg.o \
         $(OUT)/ufs.o $(OUT)/boot.o $(OUT)/main.o $(LIBFDT:%=$(OUT)/libfdt/%.o)
@@ -88,12 +89,17 @@ $(OUT)/host/storage-test: tests/storage-test.c src/blk.c src/ext4.c $(HDRS) | $(
 $(OUT)/host/ufs-test: tests/ufs-test.c src/ufs.c $(HDRS) | $(OUT)/host
 	$(HOSTCC) -O1 -g -fsanitize=address,undefined -DUFS_HOST_TEST -Isrc -o $@ tests/ufs-test.c src/ufs.c
 
+# the menu's log appended to the ramoops console zone, read back by a model of the kernel
+$(OUT)/host/plog-test: tests/plog-test.c src/plog.c $(HDRS) | $(OUT)/host
+	$(HOSTCC) -O1 -g -fsanitize=address,undefined -DPLOG_TEST -Isrc -o $@ tests/plog-test.c src/plog.c
+
 test: $(OUT)/host/fdtfix-test $(OUT)/host/decompress-test $(OUT)/host/memmap-test \
-      $(OUT)/host/conf-test $(OUT)/host/storage-test $(OUT)/host/ufs-test
+      $(OUT)/host/conf-test $(OUT)/host/storage-test $(OUT)/host/ufs-test $(OUT)/host/plog-test
 	$< $(LK_FDT) $(DTB) $(OUT)/host/merged.dtb
 	$(OUT)/host/memmap-test $(LK_FDT)
 	$(OUT)/host/conf-test
 	$(OUT)/host/ufs-test
+	$(OUT)/host/plog-test
 	tests/storage.sh $(OUT)/host
 	tests/decompress.sh $(OUT)/host
 

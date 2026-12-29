@@ -7,6 +7,7 @@
  * registers, never re-init clocks or power.
  */
 #include "io.h"
+#include "plog.h"
 
 /*
  * LK leaves the UART configured. Nobody may be listening (no test points
@@ -14,73 +15,39 @@
  * The QEMU test build (make qemu) writes to the PL011 of the virt machine.
  */
 /*
- * Copy of the log in the console zone of Android's ramoops (pstore), started
- * by pstore_log_start(): after a watchdog reset the next Android boot shows
- * it in /sys/fs/pstore/console-ramoops-0. Layout from the factory command line
- * (ramoops.mem_address=0x48090000 mem_size=0xe0000 console_size=0x40000
- * pmsg_size=0x80000) and Android's record_size 0x1000, ftrace_size 0x1000:
- * 31 dmesg zones, then the console zone. Zone header as in the kernel's
- * struct persistent_ram_buffer: signature "DBGC", start, size, then the text.
+ * Copy of the log in the console zone of the ramoops (pstore) that Android and
+ * mainline both use, started by pstore_log_start(). Layout from LK's command
+ * line (ramoops.mem_address=0x48090000 mem_size=0xe0000 console_size=0x40000
+ * pmsg_size=0x80000, no ecc) and the defaults record_size 0x1000, ftrace_size
+ * 0x1000 (fs/pstore/ram.c): 31 dmesg zones of 0x1000, then the console zone.
+ *
+ * The console zone still holds the console of the boot before (the kernel
+ * saves it at probe and only then clears the zone): the menu's log is appended
+ * behind it (src/plog.c), so the next kernel shows both in
+ * /sys/fs/pstore/console-ramoops-0, the previous boot's console first. The
+ * menu writes at most PSTORE_MENU_MAX bytes per run, so at least 192 KiB of
+ * the previous console survive it.
  */
 #define PSTORE_CONSOLE		0x480af000UL
 #define PSTORE_CONSOLE_SIZE	0x40000
-#define PSTORE_SIG		0x43474244
+#define PSTORE_MENU_MAX		0x10000
 
-static volatile u32 *plog;
-static u32 plog_start, plog_len;	/* the ring: first valid byte, valid bytes */
+static struct plog plog;
 
-#define PSTORE_CONSOLE_CAP	(PSTORE_CONSOLE_SIZE - 12)
-
-/*
- * The console zone is one ring that the kernel never clears: at boot it
- * saves what is there (the previous boot's console, /sys/fs/pstore/
- * console-ramoops-0) and keeps appending. The menu does the same: its log
- * goes after the previous kernel's console, so a hang leaves that console
- * readable from the next boot. A zone without a valid header is started.
- */
 void pstore_log_start(void)
 {
-	u32 start, size;
+	u32 kept;
 
-	plog = (volatile u32 *)PSTORE_CONSOLE;
-	start = plog[1];
-	size = plog[2];
-	if (plog[0] == PSTORE_SIG && start < PSTORE_CONSOLE_CAP &&
-	    size <= PSTORE_CONSOLE_CAP) {
-		plog_start = start;
-		plog_len = size;
+	if (plog.hdr)
+		return;
+	kept = plog_open(&plog, PSTORE_CONSOLE, PSTORE_CONSOLE_SIZE, PSTORE_MENU_MAX);
+	if (!kept) {
+		log_puts("pstore: console zone empty or not valid, started anew\n");
 		return;
 	}
-	plog_start = 0;
-	plog_len = 0;
-	plog[1] = 0;
-	plog[2] = 0;
-	plog[0] = PSTORE_SIG;
-}
-
-static void plog_putc(char c)
-{
-	volatile u8 *data = (volatile u8 *)&plog[3];
-	u32 pos;
-
-	if (!plog)
-		return;
-	if (plog_len < PSTORE_CONSOLE_CAP) {
-		pos = plog_start + plog_len;
-		if (pos >= PSTORE_CONSOLE_CAP)
-			pos -= PSTORE_CONSOLE_CAP;
-		plog_len++;
-	} else {
-		/* full: overwrite the oldest byte */
-		pos = plog_start;
-		if (++plog_start >= PSTORE_CONSOLE_CAP)
-			plog_start = 0;
-	}
-	data[pos] = c;
-	asm volatile("dsb st" ::: "memory");
-	plog[2] = plog_len;
-	plog[1] = plog_start;
-	asm volatile("dsb st" ::: "memory");
+	if (plog_last(&plog) != '\n')
+		plog_putc(&plog, '\n');
+	log_hex("pstore: the previous boot's console is above this line, bytes ", kept);
 }
 
 void uart_putc(char c)
@@ -88,7 +55,7 @@ void uart_putc(char c)
 	int n = 100000;
 
 	if (c != '\r')
-		plog_putc(c);
+		plog_putc(&plog, c);
 	if (c == '\n')
 		uart_putc('\r');
 #ifdef T2_QEMU
